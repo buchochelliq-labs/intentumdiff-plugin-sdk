@@ -1,6 +1,6 @@
 //! Issue #25: opt-in identity hashing. Literal containers hash their retained source text,
-//! trivia (comments) can be excluded from container hashes, and the default hash stays
-//! byte-identical to the certified legacy algorithm.
+//! trivia (comments) can be excluded from container hashes. The default hash is the legacy
+//! algorithm plus the token text an internal node owns (text no child covers).
 
 use std::collections::HashMap;
 
@@ -45,8 +45,9 @@ fn identity(node: &CstNode) -> String {
 fn literal_payload_distinguishes_identity_hashes() {
     let foo = string_literal("\"foo\\n\"");
     let bar = string_literal("\"bar\\n\"");
-    // The legacy hash is unchanged (certified outputs) and still collides.
-    assert_eq!(structural_hash(&foo), structural_hash(&bar));
+    // The default hash includes the token text no child covers (`"foo` vs `"bar`), so the
+    // payload no longer collides there either.
+    assert_ne!(structural_hash(&foo), structural_hash(&bar));
     assert_ne!(identity(&foo), identity(&bar));
     // Deterministic.
     assert_eq!(identity(&foo), identity(&string_literal("\"foo\\n\"")));
@@ -120,15 +121,161 @@ fn default_options_are_byte_identical_to_the_legacy_hash() {
         assert_eq!(legacy, default);
         assert_eq!(legacy, structural_hash(tree));
     }
-    // Frozen legacy formulas: leaf = SHA-256(type ":" text), internal = SHA-256(type "|"
-    // join("|", children)) — the internal literal's own text is NOT hashed by default.
+    // Frozen formulas: leaf = SHA-256(type ":" text); internal = SHA-256(type "|"
+    // join("|", children)) unless the node owns token text, then SHA-256(type "+" segments
+    // "|" children) with each gap around the children as byte_len ":" gap.
     let x = sha256_hex("identifier:x");
     assert_eq!(structural_hash(&leaf("identifier", "x", 0)), x);
     let escape = sha256_hex("escape_sequence:\\n");
     assert_eq!(
         structural_hash(&string_literal("\"foo\\n\"")),
-        sha256_hex(&format!("string_literal|{escape}"))
+        sha256_hex(&format!("string_literal+4:\"foo1:\"|{escape}"))
     );
+    // A node with no text, or whose text the children cover, keeps the legacy formula.
+    let one = sha256_hex("n:1");
+    assert_eq!(
+        structural_hash(&container(vec![leaf("n", "1", 0)])),
+        sha256_hex(&format!("block|{one}"))
+    );
+}
+
+/// An internal literal whose leading token text has no child: scss `integer_value` keeps
+/// `1px` as text with only the `unit` child, so the digits are text no child covers.
+fn integer_value(digits: &str, unit: Option<&str>) -> CstNode {
+    let text = format!("{digits}{}", unit.unwrap_or(""));
+    CstNode {
+        node_type: "integer_value".to_owned(),
+        named: true,
+        text: Some(text.clone()),
+        start_line: 3,
+        start_col: 10,
+        end_line: 3,
+        end_col: 10 + text.len() as u32,
+        children: unit
+            .map(|u| {
+                vec![CstNode {
+                    start_line: 3,
+                    end_line: 3,
+                    ..leaf("unit", u, 10 + digits.len() as u32)
+                }]
+            })
+            .unwrap_or_default(),
+    }
+}
+
+#[test]
+fn own_token_text_of_internal_nodes_is_hashed() {
+    // `m(1)` -> `m(2)` (leaf) and `1px` -> `2px` (internal) must behave the same.
+    assert_ne!(
+        structural_hash(&integer_value("1", None)),
+        structural_hash(&integer_value("2", None))
+    );
+    assert_ne!(
+        structural_hash(&integer_value("1", Some("px"))),
+        structural_hash(&integer_value("2", Some("px")))
+    );
+    assert_ne!(
+        structural_hash(&integer_value("1", Some("px"))),
+        structural_hash(&integer_value("1", Some("em")))
+    );
+    // Deterministic, and independent of where the node sits.
+    let mut moved = integer_value("1", Some("px"));
+    moved.start_line = 0;
+    moved.end_line = 0;
+    moved.start_col = 0;
+    moved.end_col = 3;
+    moved.children[0].start_line = 0;
+    moved.children[0].end_line = 0;
+    moved.children[0].start_col = 1;
+    moved.children[0].end_col = 3;
+    assert_eq!(
+        structural_hash(&integer_value("1", Some("px"))),
+        structural_hash(&moved)
+    );
+}
+
+#[test]
+fn own_token_text_keeps_its_position_among_children() {
+    // `"a\nb"` vs `"ab\n"`: same children, same concatenated own text, different layout.
+    let literal = |text: &str, escape_col: u32| CstNode {
+        node_type: "string_literal".to_owned(),
+        named: true,
+        text: Some(text.to_owned()),
+        start_line: 0,
+        start_col: 0,
+        end_line: 0,
+        end_col: text.len() as u32,
+        children: vec![leaf("escape_sequence", "\\n", escape_col)],
+    };
+    assert_ne!(
+        structural_hash(&literal("\"a\\nb\"", 2)),
+        structural_hash(&literal("\"ab\\n\"", 3))
+    );
+}
+
+#[test]
+fn layout_between_children_is_not_own_text() {
+    // Adjacent strings: the only text between the children is whitespace.
+    let concatenated = |gap: &str| {
+        let text = format!("\"a\"{gap}\"b\"");
+        let second = 3 + gap.len() as u32;
+        CstNode {
+            node_type: "concatenated_string".to_owned(),
+            named: true,
+            text: Some(text.clone()),
+            start_line: 0,
+            start_col: 0,
+            end_line: 0,
+            end_col: text.len() as u32,
+            children: vec![leaf("string", "\"a\"", 0), leaf("string", "\"b\"", second)],
+        }
+    };
+    let legacy = |node: &CstNode| {
+        let children: Vec<String> = node.children.iter().map(structural_hash).collect();
+        sha256_hex(&format!("{}|{}", node.node_type, children.join("|")))
+    };
+    let tight = concatenated(" ");
+    assert_eq!(
+        structural_hash(&tight),
+        legacy(&tight),
+        "hash unchanged from legacy"
+    );
+    assert_eq!(
+        structural_hash(&tight),
+        structural_hash(&concatenated("   "))
+    );
+}
+
+#[test]
+fn multiline_and_synthesised_text() {
+    // Children on later lines: columns there are absolute, not relative to the node.
+    let multiline = |value: &str| {
+        let text = format!("<<\n{value}\n  x");
+        CstNode {
+            node_type: "heredoc_string".to_owned(),
+            named: true,
+            text: Some(text),
+            start_line: 4,
+            start_col: 8,
+            end_line: 6,
+            end_col: 3,
+            children: vec![CstNode {
+                start_line: 6,
+                end_line: 6,
+                ..leaf("x", "x", 2)
+            }],
+        }
+    };
+    assert_ne!(
+        structural_hash(&multiline("one")),
+        structural_hash(&multiline("two"))
+    );
+    // Text that is not the node's span (a parser summarised it) is hashed whole.
+    let mut summary = container(vec![leaf("identifier", "x", 0)]);
+    summary.text = Some("screen and (min-width: 10px)".to_owned());
+    let mut other = summary.clone();
+    other.text = Some("screen and (min-width: 20px)".to_owned());
+    assert_ne!(structural_hash(&summary), structural_hash(&other));
 }
 
 fn sha256_hex(payload: &str) -> String {
