@@ -17,6 +17,18 @@
   `literal_label_full` drops the 120-char display cap. See PLUGIN_GUIDE "Identity".
   `OperatorsAndKeywords` keeps a `:` whose parent is a slice node (`x[1:]` vs `x[:1]`,
   #33) via the new `is_delimiter_token_in` / `AnonymousTokens::keeps_in`.
+- **The default structural hash includes a node's own token text** (#25). An internal node
+  that retains `text` (the shared converter keeps it for literal kinds) now hashes the text
+  no child covers, as `type "+" (byte_len ":" gap)* "|" children`, so scss `1px` -> `2px`
+  (digits beside a `unit` child) and `"foo\n"` -> `"bar\n"` (beside an `escape_sequence`)
+  change the hash like `1` -> `2` already did. Nodes without text, whose children cover their
+  text, or whose own text is only whitespace keep the legacy hash. **Hashes change** for
+  nodes with own token text; re-pin parser fixtures that store hash values.
+- **SQL data types are semantic** (`sql-parser-lib`). `DATA_TYPES` adds tree-sitter-sequel's
+  type kinds (`int`, `varchar`, `timestamp`, ..., and keyword types such as `keyword_text`)
+  to `is_semantic`, so `a text` -> `a int` and `CREATE DOMAIN d AS text` -> `AS int` are
+  modifications, not style-only. Composite types are labelled by their keywords
+  (`TIMESTAMP WITH TIME ZONE`).
 - **Configuration numbers display as written** (#31 follow-up). A projected `number` node's
   label is the exact source token (`9`, `9.0`, `1e3`, …), never a canonical form such as
   `9e0`. The exact canonical decimal from #31 is used only for the structural hash, so equal

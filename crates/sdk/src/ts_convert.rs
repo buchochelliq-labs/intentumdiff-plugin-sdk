@@ -707,12 +707,16 @@ mod tests {
         let foo = literal("\"foo\\n\"");
         let bar = literal("\"bar\\n\"");
         assert_ne!(run(&foo, &HashOptions::IDENTITY), run(&bar, &HashOptions::IDENTITY));
-        // Default options == legacy converter.
-        let legacy = convert_semantic(&foo, "0", &mut HashMap::new(), &is_semantic, &label)
-            .unwrap()
-            .structural_hash;
-        assert_eq!(legacy, run(&foo, &HashOptions::default()));
-        assert_eq!(legacy, run(&bar, &HashOptions::default()));
+        // Default options == the plain converter, which also hashes the literal's own
+        // token text (`"foo` vs `"bar`), so the two differ there too.
+        let plain = |n: &CstNode| {
+            convert_semantic(n, "0", &mut HashMap::new(), &is_semantic, &label)
+                .unwrap()
+                .structural_hash
+        };
+        assert_eq!(plain(&foo), run(&foo, &HashOptions::default()));
+        assert_eq!(plain(&bar), run(&bar, &HashOptions::default()));
+        assert_ne!(plain(&foo), plain(&bar));
     }
 
     fn python_cst(source: &str) -> CstNode {

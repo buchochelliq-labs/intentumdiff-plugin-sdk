@@ -31,12 +31,13 @@ component with `cargo build --release --target wasm32-wasip2`.
 
 ### Identity: operators, keywords, literal payload, comments (SDK >= 0.0.3)
 
-The default converter and hash are the certified legacy behavior and do not change, but they
-lose identity: `node_to_cst` keeps only NAMED children (so `a + b` / `a - b`, `def` /
-`async def`, `=` / `:=` hash the same), `structural_hash` ignores the retained text of
-internal literal containers (`"foo\n"` / `"bar\n"` collide when the payload is not in a
-named child), comments are hashed into their container and root, and `literal_label` caps
-labels at 120 chars. New parsers — and existing ones on their next re-certification —
+The default converter and hash lose identity: `node_to_cst` keeps only NAMED children (so
+`a + b` / `a - b`, `def` / `async def`, `=` / `:=` hash the same), comments are hashed into
+their container and root, and `literal_label` caps labels at 120 chars. Since 0.0.3 the
+default `structural_hash` does hash an internal node's OWN token text, the part of its
+retained `text` that no child covers (`1` in scss `1px`, whose `px` is a `unit` child;
+`"foo` in `"foo\n"`), as length-prefixed gaps around the children; a node whose own text is
+only whitespace keeps the children-only formula. New parsers — and existing ones on their next re-certification —
 should opt in instead of growing private converters:
 
 ```rust
@@ -64,7 +65,8 @@ let root = convert_semantic_with(
 - `HashOptions { literal_text, is_trivia }`: `literal_text` hashes an internal node's
   retained text (`type:len:text|children`); `is_trivia` drops matching children from their
   parent's hash. `HashOptions::IDENTITY` = literal text + `hash::is_comment_kind`.
-  `HashOptions::default()` is byte-identical to `structural_hash_with_memo`. Use a fresh memo
+  `HashOptions::default()` is byte-identical to `structural_hash_with_memo` (own token text
+  only, see `hash::own_text_segments`). Use a fresh memo
   per options value. `structural_hash_with_options` is the low-level entry point;
   `convert_semantic_with`, `convert_semantic_classed_with` and `convert_semantic_strict_with`
   are the option-taking twins of the shared converters.
