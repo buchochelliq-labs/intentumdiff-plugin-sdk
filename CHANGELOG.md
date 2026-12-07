@@ -7,8 +7,9 @@
   a scalar or `{}`) for empty/whitespace input, adds hostile-input and determinism tests and
   optional `samples:` / `exported_grammar_id:`+`exported_language_ids:` sections; the checks
   are public in `testing`. `parser-ci.yml` verifies the built `.wasm` exports
-  `intentdiff:plugin/parser@1.0.0` and fails when a required `compliance_*` test is absent
-  or ignored. The template emits 0-based positions.
+  `intentdiff:plugin/parser@1.0.0` and reports a required `compliance_*` test that is absent
+  or ignored; that report fails the job only with `enforce-compliance-tests: true` until
+  every parser has migrated (#39). The template emits 0-based positions.
 - **Opt-in identity for CST hashes** (#25), additive — defaults are byte-identical:
   `ts_convert::node_to_cst_with` + `CstOptions`/`AnonymousTokens` keep anonymous
   operator/keyword tokens; `hash::HashOptions` (`literal_text`, `is_trivia`;

@@ -43,6 +43,15 @@ on:
           compliance_samples_parse
           compliance_exported_metadata
         type: string
+      enforce-compliance-tests:
+        description: >-
+          Fail the job when a required compliance test is absent or #[ignore]d. Off by
+          default while parser repos migrate to SDK v0.0.3-beta.1 (sdk#39): the check
+          still runs and reports each gap as a warning. A migrated parser sets this to
+          true; the default flips to true once every registered parser has migrated.
+        required: false
+        default: false
+        type: boolean
       wit-export:
         description: "WIT interface the built component must export"
         required: false
@@ -136,21 +145,28 @@ jobs:
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
           REQUIRED: ${{ inputs.required-compliance-tests }}
+          ENFORCE: ${{ inputs.enforce-compliance-tests }}
         run: |
           set -euo pipefail
           listed="$(cargo test --all-targets -- --list --format terse 2>/dev/null)"
           ignored="$(cargo test --all-targets -- --list --format terse --ignored 2>/dev/null)"
+          level=warning
+          if [ "$ENFORCE" = "true" ]; then level=error; fi
           missing=0
           for name in $REQUIRED; do
             pattern="(^|::)${name}: test$"
             if ! grep -Eq "$pattern" <<<"$listed"; then
-              echo "::error::required compliance test '${name}' is absent (use intentumdiff_plugin_sdk::plugin_compliance_tests!)"
+              echo "::${level}::required compliance test '${name}' is absent (use intentumdiff_plugin_sdk::plugin_compliance_tests!)"
               missing=1
             elif grep -Eq "$pattern" <<<"$ignored"; then
-              echo "::error::required compliance test '${name}' is #[ignore]d"
+              echo "::${level}::required compliance test '${name}' is #[ignore]d"
               missing=1
             fi
           done
+          if [ "$missing" -ne 0 ] && [ "$level" = "warning" ]; then
+            echo "::warning::compliance gaps reported only; set enforce-compliance-tests: true once migrated (sdk#39)"
+            exit 0
+          fi
           exit "$missing"
 
       - name: Host-side tests (incl. Tier-B parity/fuzz where present)
