@@ -115,8 +115,21 @@ cargo test
 CI: call the SDK's reusable workflow —
 `uses: buchochelliq-labs/intentumdiff-plugin-sdk/.github/workflows/parser-ci.yml@main`.
 Besides building and testing, it fails when the built `.wasm` is not a component exporting
-`intentdiff:plugin/parser@1.0.0`, or when any required `compliance_*` test is absent or
-`#[ignore]`d (input `required-compliance-tests` narrows the list as an explicit opt-out).
+`intentdiff:plugin/parser@1.0.0`. It also checks that every required `compliance_*` test is
+present and not `#[ignore]`d (input `required-compliance-tests` narrows the list as an
+explicit opt-out). While parser repos migrate to v0.0.3-beta.1 (sdk#39) that check only
+warns; pass `enforce-compliance-tests: true` to make it fail the job:
+
+```yaml
+jobs:
+  ci:
+    uses: buchochelliq-labs/intentumdiff-plugin-sdk/.github/workflows/parser-ci.yml@main
+    with:
+      enforce-compliance-tests: true
+```
+
+New parsers should always set it. The default becomes `true` once every registered parser
+has migrated.
 
 ## 5. Register
 
