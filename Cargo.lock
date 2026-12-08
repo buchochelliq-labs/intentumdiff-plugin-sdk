@@ -146,13 +146,14 @@ dependencies = [
 
 [[package]]
 name = "intentumdiff-plugin-sdk"
-version = "0.0.2-beta.1"
+version = "0.0.3-beta.1"
 dependencies = [
  "hex",
  "serde",
  "serde_json",
  "sha2",
  "tree-sitter",
+ "tree-sitter-python",
  "wit-bindgen",
 ]
 
@@ -246,6 +247,22 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+
+[[package]]
+name = "sdk-authoring-renamed"
+version = "0.0.0"
+dependencies = [
+ "intentumdiff-plugin-sdk",
+]
+
+[[package]]
+name = "sdk-authoring-standard"
+version = "0.0.0"
+dependencies = [
+ "intentumdiff-plugin-sdk",
+ "serde_json",
+ "wit-bindgen",
+]
 
 [[package]]
 name = "serde"
@@ -356,6 +373,16 @@ name = "tree-sitter-language"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009994f150cc0cd50ff54917d5bc8bffe8cad10ca10d81c34da2ec421ae61782"
+
+[[package]]
+name = "tree-sitter-python"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6bf85fd39652e740bf60f46f4cda9492c3a9ad75880575bf14960f775cb74a1c"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
 
 [[package]]
 name = "typenum"

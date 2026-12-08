@@ -1,6 +1,6 @@
 [package]
 name = "intentumdiff-plugin-sdk"
-version = "0.0.2-beta.1"
+version = "0.0.3-beta.1"
 edition = "2021"
 description = "SDK for writing IntentumDiff Wasm plugins in Rust"
 license = "MIT"
@@ -16,6 +16,9 @@ sha2 = "0.10"
 hex = "0.4"
 wit-bindgen = { version = "0.57", default-features = false, features = ["std", "macros"] }
 
+[dev-dependencies]
+tree-sitter-python = "0.25"
+
 [features]
 # Enable when compiling for wasm32-wasip2 (the default for plugins)
 wasm = []
@@ -25,3 +28,7 @@ testing = []
 # Shared tree-sitter -> CST conversion (issue #47): the single implementation replacing
 # per-crate template copies. Enable in tree-sitter-based parser crates.
 ts-convert = ["dep:tree-sitter"]
+
+[[test]]
+name = "compliance"
+required-features = ["testing"]
