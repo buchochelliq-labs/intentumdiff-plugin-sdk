@@ -142,5 +142,9 @@ checksums. See its `docs/SUBMITTING.md`.
 ## Hard rules
 
 - No source text in `NodeFacts` (privacy: counts/enums/flags only).
+- Never hide what the grammar could not read. Keep every `ERROR` node, and emit one for a token
+  that tree-sitter reports as missing, at its position. The host reviews the rest of the file and
+  marks these places. A parser that drops them makes a broken file look fully read. The shared
+  converters in `ts_convert` do this on their own. A parser with its own converter has to.
 - No panics across the boundary — return the in-band error envelope for parse failures.
 - Never edit the stamped `.claude/skills/` copies in a parser repo — change the masters here.

@@ -31,6 +31,22 @@ pub fn cst_literal_kind(kind: &str) -> bool {
         || kind == "literal"
 }
 
+/// The kind of a node for text that the grammar could not read. It is never pruned: the host reviews
+/// the rest of such a file and marks these places. Without them, a broken file looks fully read.
+pub const ERROR_KIND: &str = "ERROR";
+
+/// The errors in a subtree that a filter drops, so that they stay in the tree without it.
+fn errors_in<'a>(node: &'a CstNode, id: &str, out: &mut Vec<(String, &'a CstNode)>) {
+    for (i, child) in node.children.iter().enumerate() {
+        let id = format!("{id}.{i}");
+        if child.node_type == ERROR_KIND {
+            out.push((id, child));
+        } else {
+            errors_in(child, &id, out);
+        }
+    }
+}
+
 /// The shared tree-sitter → CstNode converter: named children only, 0-based positions,
 /// complete source text captured for leaves and literal-ish kinds. This text is hash
 /// input, so shortening it would hide edits past the truncation boundary.
@@ -138,14 +154,33 @@ pub fn is_delimiter_token_in(parent_kind: &str, kind: &str) -> bool {
 /// Kept tokens shift CST child indices, so position-path ids and any `label_for` that
 /// indexes `children` positionally change: filter on `named` when picking names.
 pub fn node_to_cst_with(node: tree_sitter::Node<'_>, source: &[u8], options: &CstOptions) -> CstNode {
+    // tree-sitter puts a token that it expected but did not find in the tree, at no text. The
+    // parent looks complete with it, so it is an error of its own here.
+    if node.is_missing() {
+        return CstNode {
+            node_type: ERROR_KIND.to_string(),
+            named: true,
+            text: Some(String::new()),
+            start_line: node.start_position().row as u32,
+            start_col: node.start_position().column as u32,
+            end_line: node.end_position().row as u32,
+            end_col: node.end_position().column as u32,
+            children: Vec::new(),
+        };
+    }
+    let keeps = |child: &tree_sitter::Node<'_>| {
+        child.is_named()
+            || child.is_missing()
+            || options.anonymous_tokens.keeps_in(node.kind(), child.kind())
+    };
     let children: Vec<CstNode> = match options.anonymous_tokens {
-        AnonymousTokens::Drop => (0..node.named_child_count())
+        AnonymousTokens::Drop if !node.has_error() => (0..node.named_child_count())
             .filter_map(|i| node.named_child(i))
             .map(|child| node_to_cst_with(child, source, options))
             .collect(),
-        tokens => (0..node.child_count())
+        _ => (0..node.child_count())
             .filter_map(|i| node.child(i))
-            .filter(|child| child.is_named() || tokens.keeps_in(node.kind(), child.kind()))
+            .filter(keeps)
             .map(|child| node_to_cst_with(child, source, options))
             .collect(),
     };
@@ -213,7 +248,7 @@ pub fn convert_semantic_with(
             )
         })
         .collect();
-    if !is_semantic(&node.node_type) && children.is_empty() {
+    if !is_semantic(&node.node_type) && node.node_type != ERROR_KIND && children.is_empty() {
         return None;
     }
     let hash = structural_hash_with_options(node, memo, hash_options);
@@ -266,6 +301,14 @@ pub fn convert_ts_direct(
     parent_class: Option<&str>,
     hooks: &TsDirectHooks<'_>,
 ) -> Option<SemanticNode> {
+    if node.is_missing() {
+        let (start, end) = (node.start_position(), node.end_position());
+        return Some(
+            SemanticNodeBuilder::new(id_prefix, ERROR_KIND, "", start.row as u32, start.column as u32,
+                end.row as u32, end.column as u32, "")
+            .build(),
+        );
+    }
     if (hooks.is_trivia)(node.kind()) {
         return None;
     }
@@ -289,7 +332,7 @@ pub fn convert_ts_direct(
         return children.into_iter().next();
     }
 
-    if children.is_empty() && !(hooks.keep_childless)(node) {
+    if children.is_empty() && !node.is_error() && !(hooks.keep_childless)(node) {
         return None;
     }
 
@@ -387,7 +430,7 @@ pub fn convert_semantic_classed_with(
             )
         })
         .collect();
-    if !is_semantic(&node.node_type) && children.is_empty() {
+    if !is_semantic(&node.node_type) && node.node_type != ERROR_KIND && children.is_empty() {
         return None;
     }
 
@@ -445,23 +488,24 @@ pub fn convert_semantic_strict_with(
     label_for: &dyn Fn(&CstNode) -> String,
     hash_options: &HashOptions<'_>,
 ) -> Option<SemanticNode> {
-    if is_trivia(&node.node_type) || !is_semantic(&node.node_type) {
+    if is_trivia(&node.node_type) || !is_semantic(&node.node_type) && node.node_type != ERROR_KIND {
         return None;
     }
     let children: Vec<SemanticNode> = node
         .children
         .iter()
         .enumerate()
-        .filter_map(|(i, c)| {
-            convert_semantic_strict_with(
-                c,
-                &format!("{}.{}", id_prefix, i),
-                memo,
-                is_trivia,
-                is_semantic,
-                label_for,
-                hash_options,
-            )
+        .flat_map(|(i, c)| {
+            let id = format!("{id_prefix}.{i}");
+            let mut convert = |id: &str, node: &CstNode| {
+                convert_semantic_strict_with(node, id, memo, is_trivia, is_semantic, label_for, hash_options)
+            };
+            if let Some(child) = convert(&id, c) {
+                return vec![child];
+            }
+            let mut errors = Vec::new();
+            errors_in(c, &id, &mut errors);
+            errors.into_iter().filter_map(|(id, error)| convert(&id, error)).collect()
         })
         .collect();
     let hash = structural_hash_with_options(node, memo, hash_options);
@@ -537,6 +581,55 @@ mod tests {
 
     fn identity(node: &CstNode) -> String {
         structural_hash_with_options(node, &mut HashMap::new(), &HashOptions::IDENTITY)
+    }
+
+    /// Every place that the grammar could not read is in each kind of tree, with its position.
+    #[test]
+    fn no_converter_drops_an_error() {
+        use super::{convert_semantic_classed, convert_semantic_strict, convert_ts_direct, TsDirectHooks, ERROR_KIND};
+        use crate::tree::SemanticNode;
+        fn errors(node: &SemanticNode, out: &mut Vec<(u32, u32)>) {
+            if node.node_type == ERROR_KIND {
+                out.push((node.position.start_line, node.position.start_col));
+            }
+            node.children.iter().for_each(|child| errors(child, out));
+        }
+        // An error with nothing in it that a parser keeps, and a token that is not there.
+        for (source, count) in [("x = 1\ny = 2 @@\n", 1), ("def f(:\n    pass\n", 1), ("x = (1\n", 1), ("x = 1\n", 0)] {
+            let mut parser = tree_sitter::Parser::new();
+            parser.set_language(&tree_sitter_python::LANGUAGE.into()).unwrap();
+            let tree = parser.parse(source, None).unwrap();
+            fn unread(node: tree_sitter::Node<'_>, out: &mut Vec<(u32, u32)>) {
+                if node.is_error() || node.is_missing() {
+                    out.push((node.start_position().row as u32, node.start_position().column as u32));
+                }
+                (0..node.child_count()).filter_map(|i| node.child(i)).for_each(|child| unread(child, out));
+            }
+            let mut expected = Vec::new();
+            unread(tree.root_node(), &mut expected);
+            assert_eq!(expected.len(), count, "the premise: {}", tree.root_node().to_sexp());
+            let cst = node_to_cst(tree.root_node(), source.as_bytes());
+            let root_only = |kind: &str| kind == "module";
+            let label = |node: &CstNode| node.node_type.clone();
+            let trees = [
+                convert_semantic(&cst, "0", &mut HashMap::new(), &root_only, &label),
+                convert_semantic_classed(&cst, "0", None, &mut HashMap::new(), &|_| false, &root_only, &|_| false, &|_| false, &label),
+                convert_semantic_strict(&cst, "0", &mut HashMap::new(), &|_| false, &root_only, &label),
+                convert_ts_direct(tree.root_node(), source.as_bytes(), "0", None, &TsDirectHooks {
+                    is_trivia: &|_| false,
+                    class_label: &|_, _| None,
+                    keep_childless: &|node| node.kind() == "module",
+                    unwrap_single: &|_, _| false,
+                    label: &|node, _| node.kind().to_string(),
+                    is_method_like: &|_| false,
+                }),
+            ];
+            for (at, tree) in trees.iter().enumerate() {
+                let mut found = Vec::new();
+                errors(tree.as_ref().expect("a tree"), &mut found);
+                assert_eq!(found, expected, "converter {at}, {source:?}");
+            }
+        }
     }
 
     #[test]
