@@ -24,7 +24,8 @@ Every node is a JSON object; leaves carry text, internal nodes carry children:
 | `children` | array | internal | child nodes in source order |
 
 The SDK's `ts_convert::node_to_cst` emits named children only; `node_to_cst_with` can also keep
-anonymous operator/keyword tokens as `"named": false` leaves (see the plugin guide).
+anonymous operator/keyword tokens as `"named": false` leaves (see the plugin guide). Both give a token
+that tree-sitter reports as missing as an empty `ERROR` leaf.
 
 Full-parse plugins ignore this format entirely — they emit `SemanticNode` trees per the
 [plugin guide](PLUGIN_GUIDE.md).
